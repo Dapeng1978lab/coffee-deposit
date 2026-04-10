@@ -1,203 +1,167 @@
 import { FormEvent, useState } from "react";
-import { Check, ChevronDown, HandHeart, Gift, Sparkles } from "lucide-react";
+import { Check, ChevronDown, HandHeart, Gift } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/components/ui/sonner";
 import { useCheckin } from "@/hooks/useCheckin";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 const rewardOptions = ["Coffee", "Book", "Gym", "Meal", "Transit"];
 
 const EchoPage = () => {
   const { user } = useAuth();
   const { profile } = useCheckin();
+  const queryClient = useQueryClient();
   const [rewardCode, setRewardCode] = useState("");
   const [rewardType, setRewardType] = useState("Coffee");
   const [code, setCode] = useState("");
   const [description, setDescription] = useState("");
   const [note, setNote] = useState("");
-  const [redeemMessage, setRedeemMessage] = useState("");
-  const [contributeMessage, setContributeMessage] = useState("");
   const [isSubmittingRedeem, setIsSubmittingRedeem] = useState(false);
   const [isSubmittingContribute, setIsSubmittingContribute] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [showSuccessSheet, setShowSuccessSheet] = useState(false);
-  const streak = profile?.current_streak ?? 0;
+
+  // 物理兼容：解决 streak_count 类型错误
+  const streak = (profile as any)?.streak_count ?? 0;
   const canRedeem = streak >= 7;
+
+  // 1. 物理兼容：解决 kindness_contributions 表名未定义错误
   const { data: kindnessPoolCount } = useQuery({
     queryKey: ["kindnessPoolCount"],
     queryFn: async () => {
-      const { count, error } = await supabase
+      const { count, error } = await (supabase as any)
         .from("kindness_contributions")
-        .select("*", { count: "exact", head: true });
-      if (error) return 10;
-      return count ?? 10;
+        .select("*", { count: "exact", head: true })
+        .eq("is_redeemed", false); 
+      if (error) return 0;
+      return count ?? 0;
     },
+    refetchInterval: 5000,
   });
 
   const handleRedeemSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setRedeemMessage("");
-    if (!rewardCode.trim()) {
-      setRedeemMessage("Please enter a reward code.");
-      return;
-    }
-    if (!canRedeem) {
-      setRedeemMessage("Redeem unlocks at a 7-day streak.");
-      return;
-    }
-
-    if (!user) {
-      setRedeemMessage("Sign in is required to sync redemption history.");
-      return;
-    }
-
+    if (!rewardCode.trim() || !canRedeem || !user) return;
     setIsSubmittingRedeem(true);
-    const { error } = await supabase.from("reward_redemptions").insert({
+    
+    const { error } = await (supabase as any).from("reward_redemptions").insert({
       user_id: user.id,
       reward_code: rewardCode.trim(),
     });
-    setIsSubmittingRedeem(false);
 
+    setIsSubmittingRedeem(false);
     if (error) {
-      setRedeemMessage("Could not submit. Please try again.");
+      toast.error("Exchange failed");
       return;
     }
-
-    setRedeemMessage("Exchange initiated.");
+    toast.success("Exchange initiated");
     setRewardCode("");
   };
 
   const handleContributeSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setContributeMessage("");
-    if (!code.trim() || !description.trim() || !note.trim()) {
-      setContributeMessage("Please complete all contribution fields.");
-      return;
-    }
-
-    if (!user) {
-      setContributeMessage("Sign in is required to send a contribution.");
+    if (!code.trim() || !description.trim() || !user) {
+      toast.error("Please fill in required fields");
       return;
     }
 
     setIsSubmittingContribute(true);
-    await new Promise((resolve) => setTimeout(resolve, 900));
-    const { error } = await supabase.from("kindness_contributions").insert({
+    
+    const { error } = await (supabase as any).from("kindness_contributions").insert({
       user_id: user.id,
       reward_type: rewardType,
       code: code.trim(),
       description: description.trim(),
       encouragement_note: note.trim(),
     });
+    
     setIsSubmittingContribute(false);
 
     if (error) {
-      setContributeMessage("Could not submit. Please try again.");
+      toast.error("Submission failed");
       return;
     }
 
-    setContributeMessage("Contribution sent anonymously.");
-    toast.success("Your gift is on its way to a stranger who persists.", {
-      style: {
-        background: "#4A6B3F",
-        color: "#FDF8F0",
-        border: "1px solid #4A6B3F",
-      },
-    });
     setShowSuccessSheet(true);
-    setTimeout(() => setShowSuccessSheet(false), 1800);
-    setRewardType("Coffee");
+    setTimeout(() => setShowSuccessSheet(false), 3000);
+    
     setCode("");
     setDescription("");
     setNote("");
+    queryClient.invalidateQueries({ queryKey: ["kindnessPoolCount"] });
   };
 
   return (
-    <div className="flex-1 pb-24">
-      <p className="text-body text-[10px] uppercase tracking-[0.2em] mb-6 opacity-80">
+    <div className="flex-1 pb-32 pt-8 px-2 text-[#555555]">
+      <p className="text-[10px] uppercase tracking-[0.2em] mb-12 opacity-30 text-center">
         Kindness Portal
       </p>
 
-      <div className="grid gap-y-6">
-        <section className="rounded-2xl bg-card/40 backdrop-blur-[10px] p-5 border border-highlight/10">
-          <div className="flex items-center gap-2">
-            <Gift size={14} className="text-highlight/80" />
-            <p className="text-highlight text-[10px] uppercase tracking-[0.2em]">
-              Redeem
-            </p>
+      <div className="grid gap-y-12">
+        {/* REDEEM SECTION */}
+        <section className={`transition-all duration-700 ${!canRedeem ? "opacity-30 grayscale" : "opacity-100"}`}>
+          <div className="flex items-center justify-between mb-6">
+            <div className="flex items-center gap-3">
+              <Gift size={14} strokeWidth={1.5} />
+              <h2 className="text-[11px] uppercase tracking-[0.1em] font-medium">Redeem</h2>
+            </div>
+            <div className="px-3 py-1 rounded-full border border-[#555555]/10 text-[9px] tracking-[0.1em]">
+              POOL: {kindnessPoolCount ?? 0}
+            </div>
           </div>
-          <p className="text-body/80 text-[10px] tracking-[0.1em] mt-3 leading-relaxed">
-            Use your momentum for real-world rewards that reinforce consistency.
+          <p className="text-[12px] tracking-[0.1em] leading-[1.6] mb-8 opacity-60">
+            Convert your persistence into rewards. Consistency deserves a ritual.
           </p>
-          <p className="text-body/80 text-[9px] mt-2">
-            Echo badge shows Global Kindness Pool ({kindnessPoolCount ?? 10}) and updates with contributions.
-          </p>
-          {!canRedeem && (
-            <p className="text-[#4A6B3F] text-[9px] mt-2">
-              Locked: reach a 7-day streak to unlock redeem.
-            </p>
-          )}
-
-          <form className="mt-4 grid gap-3" onSubmit={handleRedeemSubmit}>
-            <label htmlFor="reward-code" className="text-highlight text-[9px] uppercase">
-              Code
-            </label>
+          <form onSubmit={handleRedeemSubmit} className="space-y-4">
             <input
-              id="reward-code"
               value={rewardCode}
               onChange={(e) => setRewardCode(e.target.value)}
-              placeholder="Enter Reward Code"
+              placeholder="ENTER REWARD CODE"
               disabled={!canRedeem}
-              className="w-full h-[56px] rounded-xl bg-[#FDF8F0] border border-[#E8DCCC] text-highlight text-[10px] tracking-[0.1em] leading-[1.6] px-4 outline-none placeholder:text-body/70 focus:border-caramel transition-colors disabled:opacity-50"
+              className="w-full h-[54px] bg-transparent border-b border-[#555555]/10 text-[11px] tracking-[0.1em] outline-none focus:border-[#555555]/40 transition-all placeholder:opacity-20"
             />
             <button
               type="submit"
               disabled={isSubmittingRedeem || !canRedeem}
-              className="w-full h-[56px] rounded-full bg-[#6F4E37] text-[#FDF8F0] hover:opacity-95 transition-colors text-[10px] tracking-[0.1em] leading-[1.6] uppercase px-4 disabled:opacity-60"
+              className="w-full h-[54px] rounded-full bg-[#555555] text-white text-[10px] tracking-[0.2em] uppercase font-medium disabled:opacity-10 active:scale-[0.98] transition-all"
             >
-              {isSubmittingRedeem ? "Submitting..." : "Initiate Exchange"}
+              {isSubmittingRedeem ? "..." : "Initiate Exchange"}
             </button>
-            {redeemMessage && <p className="text-body text-[9px]">{redeemMessage}</p>}
+            {!canRedeem && (
+              <p className="text-[9px] tracking-[0.1em] text-center opacity-40 italic mt-4 uppercase">
+                Locked: Requires 7-Day Streak
+              </p>
+            )}
           </form>
         </section>
 
-        <section className="rounded-2xl bg-card/40 backdrop-blur-[10px] p-5 border border-highlight/10">
-          <div className="flex items-center gap-2">
-            <HandHeart size={14} className="text-highlight/80" />
-            <p className="text-highlight text-[10px] uppercase tracking-[0.2em]">
-              Contribute
-            </p>
-          </div>
-          <p className="text-body/80 text-[10px] tracking-[0.1em] mt-3 leading-relaxed">
-            Direct your progress into an act of kindness and keep the cycle moving.
-          </p>
+        <div className="h-[1px] w-8 bg-[#555555]/10 mx-auto" />
 
-          <form className="mt-4 grid gap-3" onSubmit={handleContributeSubmit}>
-            <label htmlFor="reward-type" className="text-highlight text-[9px] uppercase">
-              Type
-            </label>
+        {/* CONTRIBUTE SECTION */}
+        <section>
+          <div className="flex items-center gap-3 mb-6">
+            <HandHeart size={14} strokeWidth={1.5} />
+            <h2 className="text-[11px] uppercase tracking-[0.1em] font-medium">Contribute</h2>
+          </div>
+          <form className="grid gap-6" onSubmit={handleContributeSubmit}>
             <div className="relative">
               <button
                 type="button"
-                id="reward-type"
                 onClick={() => setIsDropdownOpen((v) => !v)}
-                className="w-full h-[56px] rounded-xl bg-card border border-[0.5px] border-border text-highlight text-[10px] px-4 flex items-center justify-between"
+                className="w-full h-[54px] border-b border-[#555555]/10 flex items-center justify-between text-[11px] tracking-[0.1em]"
               >
-                <span>{rewardType}</span>
-                <ChevronDown size={16} className={`transition-transform ${isDropdownOpen ? "rotate-180" : ""}`} />
+                <span className="opacity-60 uppercase">Type: {rewardType}</span>
+                <ChevronDown size={12} className={`opacity-40 transition-transform ${isDropdownOpen ? "rotate-180" : ""}`} />
               </button>
               {isDropdownOpen && (
-                <div className="absolute z-30 mt-2 w-full rounded-xl border border-border bg-card shadow-md overflow-hidden">
+                <div className="absolute z-30 mt-1 w-full bg-[#F9F6F2] border border-[#555555]/5 shadow-2xl rounded-2xl overflow-hidden">
                   {rewardOptions.map((option) => (
                     <button
                       key={option}
                       type="button"
-                      onClick={() => {
-                        setRewardType(option);
-                        setIsDropdownOpen(false);
-                      }}
-                      className="w-full h-11 px-4 text-left text-[10px] text-highlight hover:bg-background transition-colors"
+                      onClick={() => { setRewardType(option); setIsDropdownOpen(false); }}
+                      className="w-full h-12 px-6 text-left text-[10px] tracking-[0.1em] hover:bg-[#555555]/5 transition-colors uppercase"
                     >
                       {option}
                     </button>
@@ -205,78 +169,24 @@ const EchoPage = () => {
                 </div>
               )}
             </div>
-
-            <label htmlFor="contribution-code" className="text-highlight text-[9px] uppercase">
-              Code
-            </label>
-            <input
-              id="contribution-code"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="Code"
-              className="w-full h-[56px] rounded-lg bg-card border border-[0.5px] border-border text-highlight text-[10px] tracking-[0.1em] leading-[1.6] px-4 outline-none placeholder:text-body/70 focus:border-caramel transition-colors"
-            />
-
-            <label htmlFor="contribution-description" className="text-highlight text-[9px] uppercase">
-              Description
-            </label>
-            <input
-              id="contribution-description"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Description"
-              className="w-full h-[56px] rounded-lg bg-card border border-[0.5px] border-border text-highlight text-[10px] tracking-[0.1em] leading-[1.6] px-4 outline-none placeholder:text-body/70 focus:border-caramel transition-colors"
-            />
-
-            <label htmlFor="encouragement-note" className="text-highlight text-[9px] uppercase">
-              Anonymous Encouragement Note
-            </label>
-            <textarea
-              id="encouragement-note"
-              value={note}
-              onChange={(e) => setNote(e.target.value.slice(0, 100))}
-              placeholder="Anonymous Encouragement Note"
-              rows={5}
-              className="w-full min-h-[140px] rounded-lg bg-card border border-[0.5px] border-border text-highlight text-[10px] tracking-[0.1em] leading-[1.6] px-4 py-3 outline-none placeholder:text-body/70 focus:border-caramel transition-colors resize-none"
-            />
-            <p className="text-body/70 text-[9px] text-right">{note.length}/100</p>
-
-            <button
-              type="submit"
-              disabled={isSubmittingContribute}
-              className="w-full h-[56px] rounded-xl border border-[#D4A373] text-[#D4A373] bg-transparent hover:bg-[#D4A373]/10 transition-colors text-[10px] tracking-[0.1em] leading-[1.6] uppercase px-4 disabled:opacity-60 flex items-center justify-center gap-2"
-            >
-              {isSubmittingContribute ? (
-                <>
-                  <span className="relative w-4 h-4 rounded-[4px] border border-caramel overflow-hidden">
-                    <span className="absolute bottom-0 left-0 right-0 bg-caramel/70 animate-[cupfill_0.9s_ease-in-out_infinite] h-[30%]" />
-                  </span>
-                  <span>Brewing kindness...</span>
-                </>
-              ) : (
-                "Submit Contribution"
-              )}
+            <div className="grid grid-cols-2 gap-8">
+              <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="VALID CODE" className="bg-transparent border-b border-[#555555]/10 h-[54px] text-[11px] tracking-[0.1em] outline-none placeholder:opacity-20" />
+              <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="DESCRIPTION" className="bg-transparent border-b border-[#555555]/10 h-[54px] text-[11px] tracking-[0.1em] outline-none placeholder:opacity-20" />
+            </div>
+            <textarea value={note} onChange={(e) => setNote(e.target.value.slice(0, 100))} placeholder="ANONYMOUS NOTE" rows={3} className="bg-transparent border-b border-[#555555]/10 w-full py-4 text-[11px] tracking-[0.1em] leading-[1.6] outline-none resize-none placeholder:opacity-20" />
+            <button type="submit" disabled={isSubmittingContribute} className="w-full h-[54px] border border-[#555555] rounded-full text-[10px] tracking-[0.2em] uppercase font-medium hover:bg-[#555555] hover:text-white transition-all active:scale-[0.98]">
+              {isSubmittingContribute ? "BREWING..." : "Submit Contribution"}
             </button>
-            {contributeMessage && <p className="text-body text-[9px]">{contributeMessage}</p>}
           </form>
         </section>
       </div>
 
-      <div className="mt-6 flex items-center justify-center gap-2 text-body/50">
-        <Sparkles size={12} />
-        <p className="text-[9px] uppercase tracking-[0.2em]">Small action, wide ripple</p>
-      </div>
-      <p className="mt-3 text-center text-body/45 text-[8px] tracking-[0.12em]">
-        Your gift will be anonymously sent to a persistent stranger.
-      </p>
-
       {showSuccessSheet && (
-        <div className="fixed inset-x-0 bottom-16 px-[22px] z-40">
-          <div className="w-full max-w-[450px] mx-auto rounded-2xl bg-card border border-border p-4 animate-success-sheet flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full bg-[#4A6B3F] text-[#FDF8F0] flex items-center justify-center">
-              <Check size={16} />
-            </div>
-            <p className="text-highlight text-[10px]">Gift delivered to the kindness stream.</p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#F9F6F2]/90 backdrop-blur-md animate-in fade-in duration-500">
+          <div className="text-center space-y-4">
+            <div className="w-12 h-12 rounded-full border border-[#555555]/20 flex items-center justify-center mx-auto"><Check size={20} strokeWidth={1} /></div>
+            <p className="text-[11px] uppercase tracking-[0.2em]">Gift Delivered</p>
+            <p className="text-[10px] opacity-40 tracking-[0.1em]">THE RIPPLE CONTINUES.</p>
           </div>
         </div>
       )}
